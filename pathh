@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Anchor A Only Corridor Simulation</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: white;
+      text-align: center;
+    }
+
+    canvas {
+      background: #222;
+      border: 2px solid #555;
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+
+<h2>UWB Corridor Simulation: Anchor A Only</h2>
+<p>Move your mouse across the corridor. The green dot uses only distance from Anchor A.</p>
+
+<canvas id="map" width="950" height="420"></canvas>
+
+<script>
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+
+const scale = 80;
+const offsetX = 80;
+const offsetY = 90;
+
+const centerline = {
+  start: { x: 0, y: 2 },
+  end:   { x: 9, y: 2 }
+};
+
+const anchorA = { x: 0, y: 2 };
+const lineLength = 9;
+
+const corridorHalfWidth = 0.8;
+
+let rawPos = { x: 1, y: 2 };
+
+function toCanvas(p) {
+  return {
+    x: offsetX + p.x * scale,
+    y: offsetY + p.y * scale
+  };
+}
+
+function toWorld(px, py) {
+  return {
+    x: (px - offsetX) / scale,
+    y: (py - offsetY) / scale
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function distance(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function pointAlongLine(line, progress) {
+  const dx = line.end.x - line.start.x;
+  const dy = line.end.y - line.start.y;
+
+  const length = Math.sqrt(dx * dx + dy * dy);
+
+  const t = progress / length;
+
+  return {
+    x: line.start.x + dx * t,
+    y: line.start.y + dy * t
+  };
+}
+
+function estimateUsingAnchorAOnly(pos) {
+  // Only one value from UWB: distance from Anchor A
+  const measuredDistanceFromA = distance(pos, anchorA);
+
+  // Since user is known to travel on the centerline,
+  // distance from Anchor A is treated as progress along the corridor
+  const progress = clamp(measuredDistanceFromA, 0, lineLength);
+
+  return {
+    pos: pointAlongLine(centerline, progress),
+    distanceA: measuredDistanceFromA,
+    progress
+  };
+}
+
+function drawPoint(pos, color, label, radius) {
+  const p = toCanvas(pos);
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, radius + 3, 0, Math.PI * 2);
+  ctx.fillStyle = "black";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.fillStyle = "white";
+  ctx.font = "13px Arial";
+  ctx.fillText(label, p.x + 12, p.y - 10);
+}
+
+function drawLine(a, b, color, width) {
+  const p1 = toCanvas(a);
+  const p2 = toCanvas(b);
+
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function drawCorridor() {
+  const topLeft = toCanvas({ x: 0, y: 2 - corridorHalfWidth });
+  const bottomRight = toCanvas({ x: 9, y: 2 + corridorHalfWidth });
+
+  ctx.fillStyle = "#333";
+  ctx.fillRect(
+    topLeft.x,
+    topLeft.y,
+    bottomRight.x - topLeft.x,
+    bottomRight.y - topLeft.y
+  );
+
+  ctx.strokeStyle = "#00ffaa";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(
+    topLeft.x,
+    topLeft.y,
+    bottomRight.x - topLeft.x,
+    bottomRight.y - topLeft.y
+  );
+}
+
+function drawAnchor(anchor, label) {
+  const p = toCanvas(anchor);
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+  ctx.fillStyle = "#00aaff";
+  ctx.fill();
+
+  ctx.fillStyle = "white";
+  ctx.font = "14px Arial";
+  ctx.fillText(label, p.x - 8, p.y + 5);
+}
+
+canvas.addEventListener("mousemove", function(e) {
+  const rect = canvas.getBoundingClientRect();
+
+  rawPos = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+
+  rawPos.x = clamp(rawPos.x, 0, lineLength);
+  rawPos.y = clamp(rawPos.y, 2 - corridorHalfWidth, 2 + corridorHalfWidth);
+});
+
+function draw() {
+  const result = estimateUsingAnchorAOnly(rawPos);
+  const estimatedPos = result.pos;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawCorridor();
+
+  drawLine(centerline.start, centerline.end, "#ffaa00", 4);
+
+  drawAnchor(anchorA, "A");
+
+  drawPoint(rawPos, "#ff3333", "True", 7);
+  drawPoint(estimatedPos, "#00ff88", "Estimated", 10);
+
+  drawLine(rawPos, estimatedPos, "#ffaa00", 2);
+
+  ctx.fillStyle = "white";
+  ctx.font = "16px Arial";
+
+  ctx.fillText("Mode: Anchor A only + known corridor centerline", 20, 30);
+
+  ctx.fillText(
+    `Distance from Anchor A: ${result.distanceA.toFixed(2)} m`,
+    20,
+    60
+  );
+
+  ctx.fillText(
+    `Estimated progress along corridor: ${result.progress.toFixed(2)} m / ${lineLength} m`,
+    20,
+    90
+  );
+
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+
+</body>
+</html>

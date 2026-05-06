@@ -1,0 +1,30 @@
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Metrics
+metrics = ['Precision', 'Recall', 'F1-score']
+
+# Before (Baseline)
+before = [80, 85, 82]
+
+# After (Fine-tuned)
+after = [78, 88, 82]
+
+x = np.arange(len(metrics))
+width = 0.35
+
+plt.figure()
+
+plt.bar(x - width/2, before, width, label='Baseline')
+plt.bar(x + width/2, after, width, label='Fine-tuned')
+
+plt.ylabel('Percentage (%)')
+plt.title('Model Performance: Before vs After Fine-tuning')
+plt.xticks(x, metrics)
+plt.legend()
+
+plt.ylim(0, 100)
+
+plt.tight_layout()
+plt.savefig("performance_comparison.png")
+plt.show()

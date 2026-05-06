@@ -1,0 +1,314 @@
+<!-- 
+ 1. Check which polygon the raw UWB point is inside.
+
+2. If inside corridor polygon:
+   snap to corridor centerline only.
+
+3. Else if inside room polygon:
+   allow free 2D movement.
+
+4. Else if outside whole map polygon:
+   snap to nearest valid boundary.
+ -->
+   
+
+<!DOCTYPE html>
+<html>
+<head>
+  <title>UWB Corridor to Room Simulation</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: white;
+      text-align: center;
+    }
+
+    canvas {
+      background: #222;
+      border: 2px solid #555;
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+
+<h2>UWB Corridor → Room Simulation</h2>
+<p>Move your mouse. Corridor snaps to line, room allows free movement.</p>
+
+<canvas id="map" width="900" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+
+const scale = 70;
+const offsetX = 80;
+const offsetY = 70;
+
+// Corridor area
+const corridorZone = [
+  { x: 0, y: 2 },
+  { x: 5, y: 2 },
+  { x: 5, y: 4 },
+  { x: 0, y: 4 }
+];
+
+// Room/open area
+const roomZone = [
+  { x: 5, y: 0 },
+  { x: 10, y: 0 },
+  { x: 10, y: 6 },
+  { x: 5, y: 6 }
+];
+
+// Whole valid map boundary
+const wholeMap = [
+  { x: 0, y: 2 },
+  { x: 5, y: 2 },
+  { x: 5, y: 0 },
+  { x: 10, y: 0 },
+  { x: 10, y: 6 },
+  { x: 5, y: 6 },
+  { x: 5, y: 4 },
+  { x: 0, y: 4 }
+];
+
+// Centerline inside corridor
+const corridorLine = {
+  start: { x: 0, y: 3 },
+  end: { x: 5, y: 3 }
+};
+
+let rawPos = { x: 1, y: 3 };
+
+function toCanvas(p) {
+  return {
+    x: offsetX + p.x * scale,
+    y: offsetY + p.y * scale
+  };
+}
+
+function toWorld(px, py) {
+  return {
+    x: (px - offsetX) / scale,
+    y: (py - offsetY) / scale
+  };
+}
+
+function isInsidePolygon(point, polygon) {
+  let inside = false;
+
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+
+    const intersect =
+      (yi > point.y) !== (yj > point.y) &&
+      point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi;
+
+    if (intersect) inside = !inside;
+  }
+
+  return inside;
+}
+
+function snapToLine(point, line) {
+  const a = line.start;
+  const b = line.end;
+
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+
+  const lenSq = dx * dx + dy * dy;
+  let t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq;
+
+  t = Math.max(0, Math.min(1, t));
+
+  return {
+    x: a.x + t * dx,
+    y: a.y + t * dy
+  };
+}
+
+function nearestPointOnSegment(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+
+  if (lenSq === 0) return a;
+
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+
+  return {
+    x: a.x + t * dx,
+    y: a.y + t * dy
+  };
+}
+
+function nearestPointOnPolygon(point, polygon) {
+  let nearest = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+
+    const candidate = nearestPointOnSegment(point, a, b);
+
+    const dx = point.x - candidate.x;
+    const dy = point.y - candidate.y;
+    const dist = dx * dx + dy * dy;
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = candidate;
+    }
+  }
+
+  return nearest;
+}
+
+function blend(a, b, strength) {
+  return {
+    x: a.x * strength + b.x * (1 - strength),
+    y: a.y * strength + b.y * (1 - strength)
+  };
+}
+
+function getSafePosition(pos) {
+  const inRoom = isInsidePolygon(pos, roomZone);
+  const inWholeMap = isInsidePolygon(pos, wholeMap);
+
+  // Corridor influence area:
+  // as long as x is within the corridor length, use centerline only
+  const inCorridorRange = pos.x >= 0 && pos.x <= 5;
+
+  // Corridor: centerline only, no boundary snap
+  if (inCorridorRange && !inRoom) {
+    return {
+      pos: snapToLine(pos, corridorLine),
+      mode: "CORRIDOR: centerline only"
+    };
+  }
+
+  // Room: free movement
+  if (inRoom) {
+    return {
+      pos,
+      mode: "ROOM: free movement"
+    };
+  }
+
+  // Outside map: boundary snap only when NOT in corridor range
+  if (!inWholeMap) {
+    return {
+      pos: nearestPointOnPolygon(pos, wholeMap),
+      mode: "OUTSIDE: snapped to boundary"
+    };
+  }
+
+  return {
+    pos,
+    mode: "VALID AREA: free movement"
+  };
+}
+
+function drawPolygon(polygon, fill, stroke) {
+  ctx.beginPath();
+
+  const first = toCanvas(polygon[0]);
+  ctx.moveTo(first.x, first.y);
+
+  for (let i = 1; i < polygon.length; i++) {
+    const p = toCanvas(polygon[i]);
+    ctx.lineTo(p.x, p.y);
+  }
+
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+function drawLine(a, b, color, width) {
+  const p1 = toCanvas(a);
+  const p2 = toCanvas(b);
+
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function drawPoint(pos, color, label, radius) {
+  const p = toCanvas(pos);
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, radius + 3, 0, Math.PI * 2);
+  ctx.fillStyle = "black";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.fillStyle = "white";
+  ctx.font = "13px Arial";
+  ctx.fillText(label, p.x + 12, p.y - 10);
+}
+
+canvas.addEventListener("mousemove", function(e) {
+  const rect = canvas.getBoundingClientRect();
+  rawPos = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+});
+
+function draw() {
+  const result = getSafePosition(rawPos);
+  const safePos = result.pos;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawPolygon(wholeMap, "#333", "#00ffaa");
+  drawPolygon(corridorZone, "rgba(0,255,170,0.08)", "#00ffaa");
+  drawPolygon(roomZone, "rgba(255,255,255,0.04)", "#888");
+
+  drawLine(corridorLine.start, corridorLine.end, "#ffaa00", 4);
+
+  drawPoint(rawPos, "#ff3333", "Raw", 6);
+  drawPoint(safePos, "#00ff88", "Safe", 9);
+
+  drawLine(rawPos, safePos, "#ffaa00", 2);
+
+  ctx.fillStyle = "white";
+  ctx.font = "16px Arial";
+  ctx.fillText(result.mode, 20, 30);
+
+  ctx.fillText(
+    `Raw: x=${rawPos.x.toFixed(2)}, y=${rawPos.y.toFixed(2)}`,
+    20,
+    55
+  );
+
+  ctx.fillText(
+    `Safe: x=${safePos.x.toFixed(2)}, y=${safePos.y.toFixed(2)}`,
+    20,
+    80
+  );
+
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+
+</body>
+</html>
